@@ -139,4 +139,4 @@ jobs:
           git add browser_automation_platform/ops/reminders/reminder_state.json \
                   browser_automation_platform/ops/reminders/news_state.json
           git diff --cached --quiet || git commit -m "reminders: record sent/seen state"
-          git diff --cached --quiet || git push
+          git push
