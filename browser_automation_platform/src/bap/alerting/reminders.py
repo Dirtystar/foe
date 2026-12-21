@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from bap.alerting.clock import prague_time
@@ -89,7 +89,7 @@ def local_date(now: float) -> str:
 
 
 def due_now(reminders: list[Reminder], state: ReminderState, *, now: float,
-           window_minutes: int = 1440) -> list[Reminder]:
+           window_minutes: int = 1440, grace_minutes: int = 720) -> list[Reminder]:
     """Reminders due at ``now`` (Prague-local) and not yet sent today.
 
     ``window_minutes`` tolerates the caller not polling on the exact minute. Widening it is
@@ -102,23 +102,38 @@ def due_now(reminders: list[Reminder], state: ReminderState, *, now: float,
     cadence can run far looser than configured. Observed live, a GitHub Actions `schedule`
     trigger meant to fire every 30 min instead landed hours apart — sometimes close to half a
     day — which first missed a reminder outright with a ~35-min window, and then again with a
-    5 h one once the gap itself grew past 5 h. There is still exactly one way to miss one: the
-    next poll lands after local midnight, since "due today" resets then and that day's slot is
-    simply gone, not retried.
+    5 h one once the gap itself grew past 5 h.
+
+    That still leaves one way to miss one: the next poll lands after local midnight, since "due
+    today" resets then. Confirmed live — a fortnightly 20:00 reminder's last poll before
+    midnight came in at 18:49, the next not until 00:38 the following day, so the whole window
+    closed with nothing inside it. ``grace_minutes`` covers that: early in a new day (within
+    ``grace_minutes`` of midnight), a reminder that was due *yesterday* and never got marked
+    sent still fires — a bit late rather than lost outright — before falling back to the normal
+    check for today.
     """
     local = prague_time(now)
     today = local_date(now)
     today_date = local.date()
     minutes_now = local.hour * 60 + local.minute
+    yesterday_date = today_date - timedelta(days=1)
+    yesterday = yesterday_date.strftime("%Y-%m-%d")
     due = []
     for r in reminders:
-        if state.already_sent_today(r.id, today):
-            continue
         try:
             anchor = date.fromisoformat(r.anchor_date)
             hh, mm = r.time.split(":")
             target = int(hh) * 60 + int(mm)
         except ValueError:
+            continue
+
+        if minutes_now <= grace_minutes and not state.already_sent_today(r.id, yesterday):
+            days_since_yesterday = (yesterday_date - anchor).days
+            if days_since_yesterday >= 0 and days_since_yesterday % r.every_days == 0:
+                due.append(r)
+                continue
+
+        if state.already_sent_today(r.id, today):
             continue
         days_since = (today_date - anchor).days
         if days_since < 0 or days_since % r.every_days != 0:
