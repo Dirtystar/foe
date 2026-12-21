@@ -73,6 +73,29 @@ def test_before_anchor_or_too_early_does_not_fire(tmp_path):
     assert due_now(reminders, state, now=_REF_0900 - 300) == []          # same day, 5 min early
 
 
+def test_grace_catches_a_reminder_missed_across_midnight(tmp_path):
+    """Live failure mode: due 2026-02-10 20:00 but the poller's last check before midnight
+    was too early and its next one landed after — "due today" reset with nothing having
+    fired. Checked early the next morning, it should still go out, a bit late."""
+    reminders = [Reminder(id="a", anchor_date=_REF_DATE, every_days=7, time="20:00", text="hi")]
+    state = ReminderState(str(tmp_path / "state.json"))
+    next_morning_0030 = 1770766200       # 2026-02-11 00:30 Prague
+    assert [r.id for r in due_now(reminders, state, now=next_morning_0030)] == ["a"]
+
+
+def test_grace_does_not_fire_once_sent_or_outside_the_window(tmp_path):
+    reminders = [Reminder(id="a", anchor_date=_REF_DATE, every_days=7, time="20:00", text="hi")]
+    state = ReminderState(str(tmp_path / "state.json"))
+    next_morning_0030 = 1770766200       # 2026-02-11 00:30 Prague
+
+    state.mark_sent("a", _REF_DATE)      # it did go out in time after all
+    assert due_now(reminders, state, now=next_morning_0030) == []
+
+    late_state = ReminderState(str(tmp_path / "state2.json"))
+    outside_grace = next_morning_0030 + 13 * 3600     # 13:30 Prague — past the grace window
+    assert due_now(reminders, late_state, now=outside_grace, grace_minutes=720) == []
+
+
 def test_state_survives_a_restart(tmp_path):
     path = str(tmp_path / "state.json")
     ReminderState(path).mark_sent("a", _REF_DATE)
