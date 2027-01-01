@@ -7,3 +7,4 @@ pytesseract>=0.3.10
 pyautogui>=0.9.54
 Pillow>=10.0
 numpy>=1.26
+pynput>=1.7.7
